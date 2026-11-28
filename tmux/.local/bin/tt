@@ -3,7 +3,14 @@
 # own git worktree with Claude Code running in it.
 #
 #   tt up                              reopens what was open (after a reboot or a killed server): every session's
-#                                      agent windows, each resuming its own conversation; tmux runs it on start
+#                                      agent windows, each resuming its own conversation, and starts tt ui; tmux
+#                                      runs it on start
+#   tt ui [tab] [client] [pane]        tt's pickers as tabs of one fzf: find, archive, restore, order (alt-1..4,
+#                                      ctrl-h/ctrl-l). It keeps running in the session tt-ui, which the client
+#                                      switches to, so it opens at once; esc switches back. find: every row has a
+#                                      code (0-9, a-z) that goes there; / searches, enter goes to the row, ctrl-o,
+#                                      ctrl-x, ctrl-s as in pick. order: l grabs a session, j/k move it, l or esc
+#                                      drop it
 #   tt proj [dir]                      the repo's session: claude in window "orch" (the main checkout) and in
 #                                      a window per worktree; creates what's missing, then switches to it
 #   tt new [-p prompt] [branch] [base] worktree + window for the repo in $PWD, starts claude on prompt
@@ -18,10 +25,9 @@
 #   tt read <pane> [lines]             what the pane shows, plus its scrollback
 #   tt pick                            fuzzy-finds a session, window or pane: enter goes there, ctrl-o opens
 #                                      the pull request of the row's branch, ctrl-x kills that row, ctrl-s
-#                                      the row's whole session; previews the row's pane; a window's code
-#                                      (1-9, a, a1…) typed puts that window first, then what else matches
-#   tt order                           the order tt pick lists sessions in: j/k move the cursor, l grabs the
-#                                      session (or lets it go), and j/k then move it; saved as it moves
+#                                      the row's whole session; previews the row's pane
+#   tt order [<session> <up|down>]     the order tt pick lists sessions in (saved by name, the rest after in
+#                                      tmux's order), or moves a session in it
 #   tt count                           blocked agents and finished ones not looked at yet, as a status-line counter
 #   tt orch [session [window]]         goes to the session's next orchestrator window after window
 #   tt orch new [dir [client]]         another orchestrator window in the repo's main checkout, claude in it
@@ -64,12 +70,14 @@ source "$lib/archive.sh"
 source "$lib/places.sh"
 # shellcheck source=../lib/tt/send.sh
 source "$lib/send.sh"
-# shellcheck source=../lib/tt/order.sh
-source "$lib/order.sh"
+# shellcheck source=../lib/tt/pick.sh
+source "$lib/pick.sh"
 # shellcheck source=../lib/tt/orch.sh
 source "$lib/orch.sh"
 # shellcheck source=../lib/tt/state.sh
 source "$lib/state.sh"
+# shellcheck source=../lib/tt/ui.sh
+source "$lib/ui.sh"
 
 # Every fzf list here reads top-down from the prompt, like the tree; options
 # already in FZF_DEFAULT_OPTS come later and win.
@@ -88,15 +96,12 @@ send) send "${2:-}" "${3:-}" ;;
 _handoff) mux_deliver_handoff "$2" "$3" ;;
 read) read_pane "${2:-}" "${3:-}" ;;
 pick) pick ;;
-_pick-rows) pick_rows "${2:-}" ;;
+_pick-rows) pick_rows ;;
 _preview) preview "$2" ;;
 _kill) kill_target "$2" "$3" ;;
 _pr) open_pr "$2" ;;
 _notify) notify ;;
-order) order_cmd ;;
-_order-rows) session_order ;;
-_order-key) order_key "$2" ;;
-_order-grab) order_grab "$2" ;;
+order) order_cmd "${@:2}" ;;
 orch)
     case ${2:-} in
     new) new_orch "${3:-}" "${4:-}" ;;
@@ -105,8 +110,16 @@ orch)
     ;;
 count) count ;;
 state) state "${2:-}" "${3:-}" ;;
+ui) ui_open "${@:2}" ;;
+_ui-serve) ui_serve ;;
+_ui-rows) ui_rows "${@:2}" ;;
+_ui-tab) ui_tab "${@:2}" ;;
+_ui-enter) ui_enter "${@:2}" ;;
+_ui-archive) ui_archive "${@:2}" ;;
+_ui-restore) ui_restore "$2" ;;
+_ui-key) ui_key "${@:2}" ;;
 *)
-    sed -n '5,25s/^# \{0,1\}//p' "$0" >&2
+    sed -n '5,36s/^# \{0,1\}//p' "$0" >&2
     exit 2
     ;;
 esac

@@ -5,20 +5,29 @@
 [ -z "${tt_lib_order:-}" ] || return 0
 tt_lib_order=1
 
-# shellcheck source=pick.sh
-source "${BASH_SOURCE[0]%/*}/pick.sh"
+# shellcheck source=mux.sh
+source "${BASH_SOURCE[0]%/*}/mux.sh"
+
+# sessions: the sessions running, but tt ui's.
+sessions() { tmux list-sessions -f "#{!=:#{session_name},$ui_session}" -F '#{session_name}' 2>/dev/null; }
 
 # order_all: every name in the order file, then the sessions it doesn't name yet.
 order_all() {
     {
         [ ! -f "$order" ] || cat "$order"
-        tmux list-sessions -F '#{session_name}' 2>/dev/null
+        sessions
     } | awk '!seen[$0]++'
 }
 
 # session_order: the running sessions, in order.
 session_order() {
-    awk 'NR == FNR { live[$0]; next } $0 in live' <(tmux list-sessions -F '#{session_name}' 2>/dev/null) <(order_all)
+    awk 'NR == FNR { live[$0]; next } $0 in live' <(sessions) <(order_all)
+}
+
+# in_session_order: list-panes' lines (the session name second), sessions in order, windows and panes as they were.
+in_session_order() {
+    awk -F'\t' 'NR == FNR { rank[$0] = NR; next } { print rank[$2] "\t" $0 }' <(session_order) - |
+        sort -s -n -t"$tab" -k1,1 | cut -f2-
 }
 
 # order_move <session> <up|down>: swaps the session with the running one above or below it and saves the order. Names
@@ -27,7 +36,8 @@ order_move() {
     local name=$1 step=1 all i j s
     local -A live
     [ "$2" = up ] && step=-1
-    while IFS= read -r s; do live[$s]=1; done < <(tmux list-sessions -F '#{session_name}')
+    while IFS= read -r s; do live[$s]=1; done < <(sessions)
+    [ -n "${live[$name]:-}" ] || die "no session $name"
     mapfile -t all < <(order_all)
     for ((i = 0; i < ${#all[@]}; i++)); do [ "${all[i]}" = "$name" ] && break; done
     for ((j = i + step; j >= 0 && j < ${#all[@]}; j += step)); do
@@ -40,43 +50,13 @@ order_move() {
     done
 }
 
-# order_key <up|down>: j or k in tt order, as fzf actions: moves the cursor, or the grabbed session (named in a file,
-# not read from fzf's cursor, which lags when keys are held down).
-order_key() {
-    local name i
-    if [ -s "$TT_ORDER_GRAB" ]; then
-        name=$(cat "$TT_ORDER_GRAB")
-        order_move "$name" "$1"
-        i=$(session_order | awk -v name="$name" '$0 == name { print NR; exit }')
-        echo "reload-sync($(printf %q "$0") _order-rows)+pos(${i:-1})"
-    else
-        echo "$1"
-    fi
-}
-
-# order_grab <session>: l in tt order: grabs the session, or lets go of the one grabbed; the pointer says which.
-order_grab() {
-    if [ -s "$TT_ORDER_GRAB" ]; then
-        rm -f "$TT_ORDER_GRAB"
-        echo 'change-pointer(▶)'
-    else
-        printf '%s\n' "$1" >"$TT_ORDER_GRAB"
-        echo 'change-pointer(⇅)'
-    fi
-}
-
-# order_cmd: the sessions in order: j and k move the cursor, l grabs the session under it (and lets it go), and j and k
-# then move the session. Each move is saved at once; esc closes.
+# order_cmd [<session> <up|down>]: the sessions in order, or moves one.
 order_cmd() {
-    local self
-    self=$(printf %q "$0")
-    mkdir -p "$pickers"
-    export TT_ORDER_GRAB=$pickers/order-grab.$$
-    trap 'rm -f "$TT_ORDER_GRAB"' EXIT
-    session_order | fzf --no-input --no-sort --pointer='▶' \
-        --header='j/k: move  l: grab/let go  esc: close' \
-        --bind="j:transform($self _order-key down)" \
-        --bind="k:transform($self _order-key up)" \
-        --bind="l:transform($self _order-grab {1})" \
-        --bind=enter:abort >/dev/null || true
+    case $# in
+    0) session_order ;;
+    2)
+        case $2 in up | down) order_move "$1" "$2" ;; *) die "move a session up or down" ;; esac
+        ;;
+    *) die "order [<session> <up|down>]" ;;
+    esac
 }

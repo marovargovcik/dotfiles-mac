@@ -16,8 +16,11 @@ teardown() {
     teardown_tt
 }
 
-# plain: stdin without its colours.
-plain() { sed $'s/\033\\[[0-9;]*m//g'; }
+# plain: stdin without its colours, and without what a row holds out of sight for a search.
+plain() { sed $'s/\033\\[[0-9;]*m//g; s/\t \\{255\\}.*//'; }
+
+# under <row id>: what the row holds out of sight, for a search to find.
+under() { grep "^$1"$'\t' <<<"$output" | sed $'s/\033\\[[0-9;]*m//g' | grep -o ' \{255\}.*' | sed 's/^ *//'; }
 
 # rule <width>: a session row's rule.
 rule() { printf '─%.0s' $(seq "$1"); }
@@ -29,55 +32,33 @@ rule() { printf '─%.0s' $(seq "$1"); }
     shell=$(tmux split-window -d -P -F '#{pane_id}' -t "$task" -c "$tmp/app")
     run "$tt" _pick-rows
     assert_success
-    assert_equal "$(plain <<<"$output" | tr '\t' '|')" "$(tag app session_id)| |⚠ app $(rule 37) 2 windows
-$(tag app:0 window_id)|1|✓ ├─ 0 orch ◆     done     app  app:0
-$(tag app:1 window_id)|2|⚠ └─ 1 task task  blocked  Fix the login  app:1
-$task| |⚠    ├─ .0        blocked  Fix the login  app:1.0
-$shell| |     └─ .1        bash     app  app:1.1
-$(tag keep session_id)| |  keep $(rule 36) 1 window
-$(tag keep:0 window_id)|3|  └─ 0 bash       bash     home  keep:0"
+    assert_equal "$(plain <<<"$output" | tr '\t' '|')" "$(tag app session_id)|⚠ app $(rule 37) 2 windows
+$(tag app:0 window_id)|✓ ├─ 0 orch ◆     done     app  app:0
+$(tag app:1 window_id)|⚠ └─ 1 task task  blocked  Fix the login  app:1
+$task|⚠    ├─ .0        blocked  Fix the login  app:1.0
+$shell|     └─ .1        bash     app  app:1.1
+$(tag keep session_id)|  keep $(rule 36) 1 window
+$(tag keep:0 window_id)|  └─ 0 bash       bash     home  keep:0"
 }
 
-@test "windows get codes across sessions: 1-9, then a, a1, a2" {
-    for _ in $(seq 9); do tmux new-window -d -t keep:; done
+@test "a session's row, and a split window's, hold what's under them out of sight, so a search keeps them" {
+    eventually runs "$task" claude
+    tmux select-pane -t "$task" -T '✳ Fix the login'
+    shell=$(tmux split-window -d -P -F '#{pane_id}' -t "$task" -c "$tmp/app")
     run "$tt" _pick-rows
     assert_success
-    assert_equal "$(cut -f2 <<<"$output" | tr '\n' '|')" "  |1 |2 |  |3 |4 |5 |6 |7 |8 |9 |a |a1|a2|"
+    under "$(tag app session_id)" | grep -qF 'Fix the login  app:1.0'
+    under "$(tag app session_id)" | grep -qF '└─ .1        bash    app  app:1.1'
+    under "$(tag app:1 window_id)" | grep -qF '└─ .1        bash    app  app:1.1'
+    assert_equal "$(under "$(tag app:0 window_id)")" ""
+    assert_equal "$(under "$shell")" ""
+    under "$(tag keep session_id)" | grep -qF 'home  keep:0'
 }
 
-@test "a query that is a window's code puts that window first, marked with its session, then a rule" {
-    rm "$tmp/bin/fzf"
-    for _ in $(seq 9); do tmux new-window -d -t keep:; done
-    run "$tt" _pick-rows a1
-    assert_success
-    assert_equal "$(cut -f1 <<<"$output" | head -2 | tr '\n' '|')" "$(tag keep:8 window_id)|-|"
-    assert_line --index 0 --partial $'\033[1m◀ a1\033[0m · keep'
-}
-
-@test "the rows a query matches come under their session's row, and a pane under its window's" {
-    rm "$tmp/bin/fzf"
+@test "what a row holds out of sight is a field per row under it" {
     shell=$(tmux split-window -d -P -F '#{pane_id}' -t "$task" -c "$tmp/app")
-    run "$tt" _pick-rows orch
-    assert_equal "$(cut -f1 <<<"$output" | tr '\n' '|')" "$(tag app session_id)|$(tag app:0 window_id)|"
-    run "$tt" _pick-rows 1.1
-    assert_equal "$(cut -f1 <<<"$output" | tr '\n' '|')" "$(tag app session_id)|$(tag app:1 window_id)|$shell|"
-}
-
-@test "a query nothing matches, and no window's code, lists nothing" {
-    rm "$tmp/bin/fzf"
-    run "$tt" _pick-rows qqqq
-    assert_success
-    assert_output ""
-}
-
-@test "the rule after the code's window goes nowhere: no preview, kill or pull request" {
-    run "$tt" _preview -
-    assert_success
-    assert_output ""
-    run "$tt" _kill row -
-    assert_success
-    run "$tt" _pr -
-    assert_success
+    run "$tt" _pick-rows
+    assert_equal "$(grep "^$(tag app session_id)" <<<"$output" | awk -F'\t' '{ print NF }')" 6
 }
 
 @test "a window's name is shown whole, however long" {
@@ -90,13 +71,13 @@ $(tag keep:0 window_id)|3|  └─ 0 bash       bash     home  keep:0"
 @test "the icons: red blocked, green done and not looked at, yellow working, dim done and seen" {
     agent_in "$task" working
     run "$tt" _pick-rows
-    assert_line --index 2 --partial $'\t\033[33m…\033[0m └─ 1'
+    assert_line --index 2 --partial $'\033[33m…\033[0m └─ 1'
     TMUX_PANE=$task "$tt" state "done" <<<"{\"session_id\": \"session-${task#%}\"}"
     run "$tt" _pick-rows
-    assert_line --index 2 --partial $'\t\033[32m✓\033[0m └─ 1'
+    assert_line --index 2 --partial $'\033[32m✓\033[0m └─ 1'
     tmux set -p -t "$task" @agent_seen 1
     run "$tt" _pick-rows
-    assert_line --index 2 --partial $'\t\033[2m✓\033[0m └─ 1'
+    assert_line --index 2 --partial $'\033[2m✓\033[0m └─ 1'
 }
 
 @test "the preview of a pane is what it shows, without the blank lines below" {
