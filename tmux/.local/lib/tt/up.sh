@@ -1,6 +1,9 @@
 # shellcheck shell=bash
 # tt up: reopens every agent pane recorded in $open, each resuming its own conversation. save keeps that record.
 
+[ -z "${tt_lib_up:-}" ] || return 0
+tt_lib_up=1
+
 # shellcheck source=mux.sh
 source "${BASH_SOURCE[0]%/*}/mux.sh"
 # shellcheck source=agent.sh

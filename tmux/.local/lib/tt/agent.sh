@@ -1,6 +1,9 @@
 # shellcheck shell=bash
 # The agent: the command that starts Claude Code, its conversations, and its process.
 
+[ -z "${tt_lib_agent:-}" ] || return 0
+tt_lib_agent=1
+
 # shellcheck source=common.sh
 source "${BASH_SOURCE[0]%/*}/common.sh"
 
