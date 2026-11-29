@@ -61,6 +61,16 @@ $(tag keep:0 window_id)|  └─ 0 bash       bash     home  keep:0"
     assert_equal "$(grep "^$(tag app session_id)" <<<"$output" | awk -F'\t' '{ print NF }')" 6
 }
 
+@test "pick's --nth names each field from the first apart, with no comma at the end, which fzf would refuse" {
+    rm "$tmp/bin/fzf"
+    nth=$(bash -c 'source "$1"; pick_nth 2' _ "$BATS_TEST_DIRNAME/../.local/lib/tt/pick.sh")
+    assert_regex "$nth" '^2,3,4,.*,301,302$'
+    # A query matches within a field, not across two.
+    run fzf --filter=ab --delimiter='\t' --nth="$nth" <<<$'id\ta\tb\nid\tab\tc'
+    assert_success
+    assert_output $'id\tab\tc'
+}
+
 @test "a window's name is shown whole, however long" {
     tmux rename-window -t app:1 admin/ove-171-ban-the-syntactic-scala-style-rules-with
     run "$tt" _pick-rows

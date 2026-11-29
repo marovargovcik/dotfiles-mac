@@ -30,8 +30,12 @@ pick_rows() {
 }
 
 # pick_nth <first>: --nth for pick's rows, each field from the first matched apart, so a query can't match across
-# the rows a session's row holds out of sight.
-pick_nth() { seq -s, "$1" $(($1 + 300)); }
+# the rows a session's row holds out of sight. BSD seq ends the list with a comma, which fzf rejects.
+pick_nth() {
+    local nth
+    nth=$(seq -s, "$1" $(($1 + 300)))
+    echo "${nth%,}"
+}
 
 # live <kind>: fzf options, in live_opts, for a picker that reloads with tt _<kind>-rows when told to (tt _notify);
 # --id-nth keeps the cursor on its row across a reload. The socket goes when tt exits.

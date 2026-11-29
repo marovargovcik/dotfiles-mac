@@ -229,6 +229,18 @@ order_is() { [ "$("$tt" order | tr '\n' ' ')" = "$1" ]; }
     eventually says .matchCount "$(ask .totalCount)"
 }
 
+@test "find: a search matches within a field, not across the rows a session's row holds out of sight" {
+    rm "$tmp/bin/fzf"
+    "$tt" up
+    eventually listed
+    tmux send-keys -t tt-ui /
+    sleep 0.2
+    # app:0 ends the orchestrator's field in app's row, and task starts the next one.
+    tmux send-keys -t tt-ui app:0task
+    eventually says .query app:0task
+    eventually says .matchCount 0
+}
+
 @test "find: a code goes to its row, and one past the last row goes nowhere" {
     rm "$tmp/bin/fzf"
     "$tt" up
