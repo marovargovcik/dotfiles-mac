@@ -1,5 +1,12 @@
 # Interactive shell only; PATH and other environment live in .zprofile.
 
+# Started in a folder that's gone, zsh sets PWD to ".". A tmux server started
+# from a folder deleted later starts every new pane there, whatever -c says.
+if [[ $PWD != /* || ! -d $PWD ]]; then
+  print -u2 "zsh: started in a folder that no longer exists, so in ~ instead. If this is a tmux pane, the tmux server's folder may be gone: tmux kill-server, then tt up."
+  cd ~
+fi
+
 # powerlevel10k (init,theme,config)
 if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
   source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
