@@ -1,4 +1,4 @@
-# Checks only, nothing is rewritten: each job's fail_text says how to fix what it flags.
+# Checks only, nothing is rewritten: `mise run fmt` applies the formatters.
 glob_matcher: doublestar
 
 pre-commit:
@@ -23,7 +23,7 @@ pre-commit:
       glob: "tmux/**"
       # bats_load_library finds bats-support and bats-assert there.
       run: BATS_LIB_PATH="$(brew --prefix)/lib" bats */test
-      fail_text: "Fix the script or its test by hand, then rerun: BATS_LIB_PATH=$HOMEBREW_PREFIX/lib bats */test"
+      fail_text: "Fix the script or its test by hand, then rerun: mise run test"
 
     - name: rumdl
       glob: "**/*.md"

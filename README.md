@@ -122,7 +122,7 @@ Then in nvim: plugins install on first start (`vim.pack`), then `:MetalsInstall`
 brew update && brew upgrade          # zsh plugins included
 brew bundle dump --file=Brewfile --force --no-vscode --no-npm   # after installing something new
 uv tool upgrade --all && npm update -g && cs update
-lefthook run pre-commit --all-files   # every check on every file, tt's tests included
+mise trust && mise run lint          # every check on every file, tt's tests included; also test, fmt
 ```
 
 npm globals belong to one Node version: install a new one with
