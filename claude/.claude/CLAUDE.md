@@ -33,3 +33,5 @@ needs the base branch, and the PR to stack on when it isn't the default branch. 
 and stop; follow it with `tt read <pane>` only when asked.
 
 builder-flow: I work mainly fullstack
+
+engineering:pr: don't offer to save defaults
