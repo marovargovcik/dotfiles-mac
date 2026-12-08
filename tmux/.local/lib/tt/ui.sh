@@ -151,11 +151,13 @@ ui_header() {
     printf '%s \033[2malt-1..4 or ctrl-h/ctrl-l: tab\033[0m' "$out"
 }
 
-# ui_footer <tab>: the tab's keys.
+# ui_footer <tab>: the tab's keys; on find, under them, each repo whose pull requests GitHub last failed to give, and
+# why. Without parentheses, which would end fzf's change-footer(...).
 ui_footer() {
     case $1 in
     find)
         echo '0-9 a-z: go  enter: go  /: search  ctrl-o: open PR  ctrl-x: kill row  ctrl-s: kill session  esc: close'
+        prs_errors | tr -d '()' | sed $'s/^/\033[31mno pull requests for /; s/$/\033[0m/'
         ;;
     archive) echo 'tab: select  ctrl-a: all  enter: archive  esc: close' ;;
     restore) echo 'enter: restore  esc: close    the repo you came from first' ;;

@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-# Pull requests: which task already has one, and how it stands. One `gh pr list` per repo, cached in $prs_dir and
-# refreshed in the background at most once a minute (from tt count, run by the status line every few seconds, and
-# when a picker opens), never per row as rows are drawn. A refresh tags each task window with its branch's pull
+# Pull requests: which task already has one, and how it stands. One GitHub query per repo, for the branches of its
+# task windows only, cached in $prs_dir and refreshed in the background at most once a minute (from tt count, run by
+# the status line every few seconds, and when a picker opens), never per row as rows are drawn. A refresh tags each task window with its branch's pull
 # request; tt ui's find and the status line's window names read the tags.
 #
 #   window   @tt_pr       "<number> <state> <checks> <review>", - for an empty field: state open, draft, merged or
@@ -16,21 +16,29 @@ source "${BASH_SOURCE[0]%/*}/pick.sh"
 
 prs_dir=${XDG_CACHE_HOME:-$HOME/.cache}/tt/prs
 
-# The query, per branch: its open pull request, or else its newest; checks as one word (any failed, else any still
-# running, else passed); the review only when it decided something.
+# The jq, per branch: its open pull request, or else its newest; checks as one word, from GitHub's rollup of them
+# (any failed, else any still running, else passed); the review only when it decided something.
 # shellcheck disable=SC2016 # jq's variables
-prs_jq='group_by(.headRefName) | map(sort_by([.state == "OPEN", .number]) | last) | .[]
-    | (.statusCheckRollup // []) as $c
+prs_jq='[.data.repository[].nodes[]] | group_by(.headRefName) | map(sort_by([.state == "OPEN", .number]) | last) | .[]
+    | (.commits.nodes[0].commit.statusCheckRollup.state // "") as $c
     | [.headRefName, .number,
        (if .state == "OPEN" and .isDraft then "draft" else .state | ascii_downcase end),
-       (if ($c | length) == 0 then "-"
-        elif any($c[]; (.conclusion // .state // "") | test("FAILURE|ERROR|TIMED_OUT|CANCELLED|ACTION_REQUIRED|STARTUP_FAILURE"))
-        then "fail"
-        elif any($c[]; (.status // "COMPLETED") != "COMPLETED" or .state == "PENDING" or .state == "EXPECTED")
-        then "pending"
-        else "pass" end),
+       ({SUCCESS: "pass", FAILURE: "fail", ERROR: "fail", PENDING: "pending", EXPECTED: "pending"}[$c] // "-"),
        ({APPROVED: "approved", CHANGES_REQUESTED: "changes"}[.reviewDecision // ""] // "-")]
     | @tsv'
+
+# prs_query <n>: the GraphQL query for n branches, $b0 to $b<n-1>: an alias per branch, its newest pull requests.
+prs_query() {
+    local i vars='' fields=''
+    for ((i = 0; i < $1; i++)); do
+        vars+=", \$b$i: String!"
+        fields+=" b$i: pullRequests(headRefName: \$b$i, first: 5, orderBy: {field: CREATED_AT, direction: DESC}) {
+            nodes { headRefName number state isDraft reviewDecision
+                    commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } }"
+    done
+    # shellcheck disable=SC2016 # GraphQL's variables
+    printf 'query($owner: String!, $name: String!%s) { repository(owner: $owner, name: $name) {%s } }\n' "$vars" "$fields"
+}
 
 # Nerd Font glyphs (the terminal's font is one), as GitHub draws a pull request in each state.
 pr_open=$'' pr_draft=$'' pr_merged=$'' pr_closed=$''
@@ -47,20 +55,46 @@ prs_fresh() {
     [ $(($(date +%s) - at)) -lt 60 ]
 }
 
-# prs_fetch <repo>: the repo's pull requests from GitHub into its cache. A failure (offline, no gh login) fails, but
-# still stamps the cache, which keeps what it held, so it's tried again only a minute later.
+# prs_branches <repo>: the branches of the repo's task windows, a line each.
+prs_branches() {
+    tmux list-windows -a -F "$(formats '#{@task}' '#{@repo}')" 2>/dev/null |
+        awk -F'\t' -v repo="$1" '$1 != "" && $2 == repo { print $1 }' | sort -u
+}
+
+# prs_fetch <repo>: the repo's task branches' pull requests into its cache. A failure keeps gh's error in .err and
+# what the cache held, but still stamps it, so it's tried again only a minute later.
 prs_fetch() {
-    local repo=$1 f out
+    local repo=$1 f out b i=0 args=()
     f=$(prs_file "$repo")
     mkdir -p "$prs_dir"
     date +%s >"$f.at"
-    if out=$(cd "$repo" && gh pr list --state all --limit 200 \
-        --json headRefName,number,state,isDraft,reviewDecision,statusCheckRollup --jq "$prs_jq" 2>/dev/null); then
+    while read -r b; do
+        args+=(-f "b$i=$b")
+        i=$((i + 1))
+    done < <(prs_branches "$repo")
+    if [ "$i" -eq 0 ]; then
+        : >"$f"
+        rm -f "$f.err"
+        return 0
+    fi
+    # gh fills in {owner} and {repo} from the checkout's remote.
+    if out=$(cd "$repo" && gh api graphql -F owner='{owner}' -F name='{repo}' -f query="$(prs_query "$i")" \
+        "${args[@]}" --jq "$prs_jq" 2>"$f.err"); then
         printf '%s\n' "$out" | grep . >"$f.$$" || true
         mv "$f.$$" "$f"
+        rm -f "$f.err"
     else
         return 1
     fi
+}
+
+# prs_errors: a line per repo of a project session whose last fetch failed: its name and gh's last line of error.
+prs_errors() {
+    local repo e
+    while read -r repo; do
+        e=$(grep . "$(prs_file "$repo").err" 2>/dev/null | tail -1) || continue
+        printf '%s: %s\n' "${repo##*/}" "$e"
+    done < <(tmux list-sessions -F '#{@kind}#{@repo}' 2>/dev/null | sed -n 's/^agent//p' | sort -u)
 }
 
 # prs_tag <repo>: tags each task window of the repo's session with its branch's pull request from the cache, or
