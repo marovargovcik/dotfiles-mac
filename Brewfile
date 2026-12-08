@@ -107,6 +107,9 @@ brew "ripgrep"
 brew "tree-sitter-cli"
 # Terminal multiplexer
 brew "tmux"
+# tt's desktop notifications: unlike osascript's, a click on one runs a command
+# (it goes to the agent's pane)
+brew "terminal-notifier"
 # zsh prompt and plugins (.zshrc sources them from $HOMEBREW_PREFIX)
 brew "powerlevel10k"
 brew "zsh-autosuggestions"

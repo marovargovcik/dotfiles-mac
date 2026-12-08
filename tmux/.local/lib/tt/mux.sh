@@ -112,7 +112,7 @@ mux_first_prompt() {
     tmux if-shell -F -t "$pane" "$live_input" "send-keys -t $pane Enter" || return 1
 
     for ((i = 0; i < 30; i++)); do
-        case $(tmux display -p -t "$pane" '#{@agent_state}') in working | done | blocked) return 0 ;; esac
+        case $(tmux display -p -t "$pane" '#{@agent_state}') in working | done | asking | blocked) return 0 ;; esac
         sleep 1
     done
     return 1

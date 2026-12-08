@@ -48,7 +48,7 @@ directory, here `~/Projects`. It is read only when stow runs from the repo.
 | `gh` | `config.yml` only; `hosts.yml` holds the token and stays out |
 | `aerospace` | i3-style tiling; starts `borders` |
 | `claude` | `~/.claude/CLAUDE.md` only, Claude Code's global instructions (tt tasks) |
-| `tmux` | prefix ctrl+space, vi copy mode; no alt bindings, AeroSpace owns alt. prefix+e picks text from the pane (extrakto). `tt`: a session per repo with Claude Code in `orch`, a window per task in its own worktree, archived and restored with it; `tt ui` puts its pickers (find, archive, restore, session order) in one view, a tab each, prefix+f/X/T/S opening it on theirs |
+| `tmux` | prefix ctrl+space, vi copy mode; no alt bindings, AeroSpace owns alt. prefix+e picks text from the pane (extrakto). `tt`: a session per repo with Claude Code in `orch`, a window per task in its own worktree, archived and restored with it; `tt ui` puts its pickers (find, archive, restore, session order) in one view, a tab each, prefix+f/X/T/S opening it on theirs. An agent out of sight that is blocked, asks a question or is done sends a desktop notification; a click goes to its pane |
 | the rest | app configs; comments in the files say why |
 
 No `~/.zshenv`: nothing needs to run in every zsh, scripts included. PATH is in
@@ -81,7 +81,7 @@ curl -fsSL https://claude.ai/install.sh | bash
 f=~/.claude/settings.json; mkdir -p ~/.claude; [ -s "$f" ] || echo '{}' > "$f"
 jq '. + {theme: "dark", editorMode: "vim", disableAgentView: true}' "$f" > "$f.new" && mv "$f.new" "$f"
 
-# tt's agent state (what tt send, tt pick and the status line read):
+# tt's agent state (what tt send, tt pick, the status line and its notifications read):
 # Claude Code's hooks tag the tmux pane they run in
 jq 'reduce (["SessionStart", null, "start"], ["UserPromptSubmit", null, "working"],
         ["PostToolUse", null, "working"], ["PermissionRequest", null, "blocked"],

@@ -32,6 +32,12 @@ setup_tt() {
     PATH=$tmp/bin:$PATH
     stub_claude
     stub gh 'exit 1'
+    # Notifications go to $tmp/notified, a line each, its arguments between |; a click's window focus to
+    # $tmp/aerospace.log. Never the real ones: a run would leave notifications on the screen.
+    # shellcheck disable=SC2016 # expanded by the stub
+    stub terminal-notifier 'IFS="|"; echo "$*" >>"'"$tmp"'/notified"'
+    # shellcheck disable=SC2016 # expanded by the stub
+    stub aerospace 'echo "$*" >>"'"$tmp"'/aerospace.log"; [ "$1" != list-windows ] || echo 7'
     stub_fzf
     start_tmux
 }
