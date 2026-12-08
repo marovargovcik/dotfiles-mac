@@ -8,17 +8,44 @@ tt_lib_archive=1
 # shellcheck source=project.sh
 source "${BASH_SOURCE[0]%/*}/project.sh"
 
-# log_drop <line>: drops a line from the archive log. Not sed -i: GNU and BSD sed spell it differently.
-log_drop() { sed "$1d" "$log" >"$log.tmp" && mv "$log.tmp" "$log"; }
+# log_locked <command...>: runs the command while no other archive changes the log (they run side by side). mkdir
+# makes the lock atomically; one a killed tt left is taken over after five seconds.
+log_locked() {
+    local i rc=0
+    mkdir -p "${log%/*}"
+    for ((i = 0; i < 50; i++)); do
+        mkdir "$log.lock" 2>/dev/null && break
+        sleep 0.1
+    done
+    "$@" || rc=$?
+    rmdir "$log.lock" 2>/dev/null || true
+    return "$rc"
+}
+
+# log_rewrite <command...>: the log as the command rewrites it, given the log as its last argument. Not sed -i: GNU
+# and BSD sed spell it differently.
+log_rewrite() { "$@" "$log" >"$log.tmp" && mv "$log.tmp" "$log"; }
+
+# log_drop <line>: drops a line from the archive log.
+log_drop() { log_locked log_rewrite sed "$1d"; }
+
+# log_forget <path>: drops the newest line of the task at the path from the archive log.
+log_forget() {
+    # shellcheck disable=SC2016 # awk's own
+    log_locked log_rewrite awk -F'\t' -v p="$1" 'NR == FNR { if ($4 == p) n = FNR; next } FNR != n' "$log"
+}
 
 # log_task <repo> <branch> <path> <label>: appends an archived task to the log: date, repo, branch, path,
 # conversation, label.
 log_task() {
-    local repo=$1 branch=$2 path=$3 label=$4
-    mkdir -p "${log%/*}"
-    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%F)" "$repo" "$branch" "$path" "$(session_in "$path")" \
-        "${label//$tab/ }" >>"$log"
+    local repo=$1 branch=$2 path=$3 label=$4 line
+    printf -v line '%s\t%s\t%s\t%s\t%s\t%s' "$(date +%F)" "$repo" "$branch" "$path" "$(session_in "$path")" \
+        "${label//$tab/ }"
+    log_locked log_append "$line"
 }
+
+# log_append <line>: adds the line to the log; opened under log_locked, so it isn't a file a rewrite has replaced.
+log_append() { printf '%s\n' "$1" >>"$log"; }
 
 # set_aside <window> <path>: moves the worktree's node_modules aside on the same volume and prints where, or nothing
 # without one. Deleting it (~400k files) took most of archive's time; empty_trash deletes it in the background once
@@ -31,7 +58,8 @@ set_aside() {
 }
 
 # archive <window> [n/total]: removes a task's worktree (the branch stays), closes its window and logs it for
-# restore; n/total numbers the progress line. A worktree git won't remove comes back; one half-deleted is reported.
+# restore; n/total numbers its line. A worktree git won't remove comes back; one half-deleted is reported. Logged
+# first, so a tt killed while git deletes still leaves the task to restore.
 archive() {
     local w=$1 path repo label branch trash
     IFS=$us read -r path repo label < <(tmux display -p -t "$w" "#{@task_path}$us#{@repo}$us$title")
@@ -59,7 +87,7 @@ archive() {
     tmux kill-window -t "$w"
     stop_procs "$path"
     if ! remove_worktree "$repo" "$path" "[${2:-1/1}] $label ($branch)" && registered "$repo" "$path"; then
-        log_drop '$'
+        log_forget "$path"
         [ -z "$trash" ] || { mv "$trash/node_modules" "$path/" && rmdir "$trash"; }
         open_task "$repo" "$path" "$(agent_cmd "$path" resume '')" >/dev/null
         return 1
@@ -82,7 +110,7 @@ registered() {
 # deletes it: TERM, then KILL after five seconds. Spares tt and its callers.
 stop_procs() {
     local path=$1 pid spare=" " pids=() alive i
-    pid=$$
+    pid=$BASHPID
     while [ "${pid:-0}" -gt 1 ]; do
         spare+="$pid "
         pid=$(ps -o ppid= -p "$pid" | tr -d ' ') || pid=
@@ -104,21 +132,12 @@ stop_procs() {
     kill -9 "${alive[@]}" 2>/dev/null || true
 }
 
-# remove_worktree <repo> <path> <line>: git worktree remove behind a line that counts seconds, so a large worktree
-# being deleted doesn't look stuck. git's own errors follow the line.
+# remove_worktree <repo> <path> <line>: git worktree remove, then the line and how long it took; git's own errors
+# follow the line.
 remove_worktree() {
-    local repo=$1 path=$2 line=$3 err pid start=$SECONDS rc=0
+    local repo=$1 path=$2 line=$3 err start=$SECONDS rc=0
     err=$(mktemp)
-    git -C "$repo" worktree remove "$path" 2>"$err" &
-    pid=$!
-    if [ -t 2 ]; then
-        while kill -0 "$pid" 2>/dev/null; do
-            printf '\r%s… %ds' "$line" $((SECONDS - start)) >&2
-            sleep 0.2
-        done
-        printf '\r\e[K' >&2
-    fi
-    wait "$pid" || rc=$?
+    git -C "$repo" worktree remove "$path" 2>"$err" || rc=$?
     if [ "$rc" -eq 0 ]; then
         printf '%s: archived in %ds\n' "$line" $((SECONDS - start)) >&2
     else
@@ -137,19 +156,21 @@ empty_trash() {
         _ "$1" "$trash_root" >/dev/null 2>&1 &
 }
 
-# status_of <path> <agent state>: what a worktree has that archiving would set aside, for archive's picker.
+# status_of <window> <path> <agent state>: what a worktree has that archiving would set aside, for archive's picker.
+# The pull request's state (open, draft, merged or closed) comes from the window's @tt_pr, which pr.sh keeps current.
 status_of() {
-    local path=$1 agent=$2 pr base ahead n out tags=()
+    local w=$1 path=$2 agent=$3 pr base ahead n out tags=()
     cd "$path" || return
-    pr=$(gh pr view --json state -q .state 2>/dev/null) || pr=
+    pr=$(tmux show -wqv -t "$w" @tt_pr 2>/dev/null) || pr=
+    read -r _ pr _ <<<"$pr"
     base=$(git rev-parse --abbrev-ref origin/HEAD 2>/dev/null) || base=main
     ahead=$(git rev-list --count "$base..HEAD" 2>/dev/null) || ahead=0
     n=$(($(git status --porcelain | wc -l))) # BSD wc pads with spaces
     case $agent in working | blocked | asking) tags+=("claude $agent") ;; esac
     [ "$n" -gt 0 ] && tags+=("$n uncommitted")
-    [ -n "$pr" ] && tags+=("pr ${pr,,}")
+    [ -n "$pr" ] && tags+=("pr $pr")
     case $pr in
-    MERGED | CLOSED) ;;
+    merged | closed) ;;
     *)
         if [ "$ahead" -gt 0 ]; then
             tags+=("$ahead ahead")
@@ -185,8 +206,8 @@ task_row() {
     printf '%s\t%-12s %-34.34s %s%*s ' "$w" "${repo##*/}" "$label" "$branch" $((28 - ${#branch})) ''
 }
 
-# rows [--status]: archive's picker rows, one per task; with --status, statuses fetched in parallel and printed in
-# task order.
+# rows [--status]: archive's picker rows, one per task; with --status, statuses worked out in parallel and printed
+# in task order.
 rows() {
     local tmp i=0 w path agent repo label
     tmp=$(mktemp -d)
@@ -194,7 +215,7 @@ rows() {
         i=$((i + 1))
         {
             task_row "$w" "$path" "$repo" "$label"
-            if [ "${1:-}" = --status ]; then status_of "$path" "$agent"; else echo; fi
+            if [ "${1:-}" = --status ]; then status_of "$w" "$path" "$agent"; else echo; fi
         } >"$tmp/$(printf %03d $i)" &
     done < <(mux_tasks | fields)
     wait
@@ -202,8 +223,8 @@ rows() {
     rm -rf "$tmp"
 }
 
-# pick_tasks: the windows of the tasks picked with fzf. The rows show at once; statuses (about a second each, gh and
-# git status in parallel) replace them when ready. --id-nth keeps what's selected across the reload.
+# pick_tasks: the windows of the tasks picked with fzf. The rows show at once; statuses (git status, under a second
+# in a large repo) replace them when ready. --id-nth keeps what's selected across the reload.
 pick_tasks() {
     local self keys='tab: select  ctrl-a: all  enter: archive'
     self=$(printf %q "$0")
@@ -213,15 +234,47 @@ pick_tasks() {
         --preview="$self _preview {1}" --preview-window=right,50%,follow | cut -f1
 }
 
-# archive_cmd [window...]: archives the windows given, or those picked; fails if any stays.
+# archive_cmd [window...]: archives the windows given, or those picked, side by side; fails if any stays. Each one's
+# lines show whole when done, under a line counting the seconds and naming the branches still going.
 archive_cmd() {
-    local picked w rc=0 i=0
+    local picked w out line i=0 rc=0 start=$SECONDS cols pids=() names=() left=()
     if [ $# -eq 0 ]; then
         [ -n "$(mux_tasks)" ] || die "no tasks"
         mapfile -t picked < <(pick_tasks)
         set -- "${picked[@]}"
     fi
-    for w; do archive "$w" "$((++i))/$#" || rc=1; done
+    [ $# -gt 0 ] || return 0
+    # From /: one archive's stop_procs would stop another still in the worktree tt was started in.
+    cd / || return
+    out=$(mktemp -d)
+    for w; do
+        i=$((i + 1))
+        names[i]=$(tmux display -p -t "$w" '#{@task}' 2>/dev/null) || true
+        names[i]=${names[i]:-$w}
+        archive "$w" "$i/$#" 2>"$out/$i" &
+        pids[i]=$!
+    done
+    cols=$(tput cols 2>/dev/null) || cols=80
+    while [ ${#pids[@]} -gt 0 ]; do
+        left=()
+        for i in "${!pids[@]}"; do
+            if kill -0 "${pids[i]}" 2>/dev/null; then
+                left+=("${names[i]}")
+                continue
+            fi
+            wait "${pids[i]}" || rc=1
+            unset 'pids[i]'
+            [ ! -t 2 ] || printf '\r\e[K' >&2
+            cat "$out/$i" >&2
+        done
+        [ ${#left[@]} -gt 0 ] || break
+        if [ -t 2 ]; then
+            printf -v line 'archiving %d of %d… %ds  %s' ${#left[@]} $# $((SECONDS - start)) "${left[*]}"
+            printf '\r\e[K%s' "${line:0:cols-1}" >&2
+        fi
+        sleep 0.2
+    done
+    rm -rf "$out"
     return $rc
 }
 
