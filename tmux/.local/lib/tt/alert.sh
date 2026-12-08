@@ -14,8 +14,8 @@ source "${BASH_SOURCE[0]%/*}/common.sh"
 # The terminal tmux runs in, which a click brings forward.
 terminal_app=org.alacritty
 
-# last_said <hook json>: what the agent said last, from its Stop hook: last_assistant_message, which Claude Code
-# passes since 2.1; before that, the last text of an assistant entry at the end of the transcript. Each transcript
+# last_said <hook json>: what the agent said last, from its Stop hook: last_assistant_message, which recent Claude
+# Code passes; without it, the last text of an assistant entry at the end of the transcript. Each transcript
 # line is parsed on its own (fromjson?): the last one may still be being written.
 last_said() {
     local said path
