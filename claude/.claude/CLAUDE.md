@@ -18,7 +18,8 @@ tmux; this session doesn't do it itself.
 
 `tt places <ticket|path|repo>` lists the candidates, most specific first. One direct match (the ticket key, or
 a path naming exactly one place) is the go-ahead: act without asking. Several, a fuzzy match, or none: ask, listing
-them, and recommend one.
+them, and recommend one. tt runs outside Claude Code's sandbox, which denies the tmux socket; `tt: can't reach
+tmux: …` (exit 3) is that, not **nothing**: run it again outside the sandbox.
 
 - **this**: do it here.
 - **task / session / shell**: `tt send <pane> "<hand-off>"`. For a shell, pick one at a prompt, not one running

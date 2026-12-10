@@ -91,6 +91,9 @@ jq 'reduce (["SessionStart", null, "start"], ["UserPromptSubmit", null, "working
         + [{hooks: [{type: "command", command: "tt state \($s)", timeout: 5}]} + if $m then {matcher: $m} else {} end])' \
     "$f" > "$f.new" && mv "$f.new" "$f"
 
+# tt runs outside Claude Code's sandbox, which denies the tmux socket
+jq '.sandbox.excludedCommands = ((.sandbox.excludedCommands // []) - ["tt:*"] + ["tt:*"])' "$f" > "$f.new" && mv "$f.new" "$f"
+
 git lfs install --skip-repo
 gh auth login
 
