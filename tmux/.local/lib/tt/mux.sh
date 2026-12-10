@@ -13,9 +13,8 @@ mux_project() {
         awk -F'\t' -v r="$1" '$2 == r { print $1; exit }' || true
 }
 
-# mux_reachable: returns when tmux answers, or has no server (nothing to find, not an error); otherwise prints
-# tmux's error and exits 3. The lookups hide tmux's errors, so a server they can't reach (Claude Code's sandbox
-# denies the socket) would look like one with nothing on it.
+# mux_reachable: returns when tmux answers or has no server; otherwise prints tmux's error and exits 3, since the
+# lookups hide tmux's errors and a server they can't reach (a sandbox denying the socket) would look empty.
 mux_reachable() {
     local err
     err=$(tmux list-sessions 2>&1 >/dev/null) && return 0
