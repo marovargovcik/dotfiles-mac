@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Unsubscribe from pull requests you were asked to review but no longer are.
+# Unsubscribe from pull requests you were asked to review or assigned to but
+# are no longer involved in.
 #
-# Finds notification threads whose reason is "review_requested" and keeps the
-# open pull requests where neither you nor any team you belong to is still a
+# Finds notification threads whose reason is "review_requested" or "assign"
+# (GitHub keeps one reason per thread, so a review request followed by an
+# auto-assignment is filed under "assign") and keeps the open pull requests where neither you nor any team you belong to is still a
 # requested reviewer, and you are not the author, an assignee or a participant
 # (commented or reviewed). Prints them; with --apply, sets each thread's
 # subscription to ignored, which is what "Unsubscribe" on the pull request does.
@@ -82,14 +84,14 @@ me=$(gh api user --jq .login)
 # "org/slug" for every team you are in, lowercased.
 my_teams=$(gh api --paginate user/teams --jq '.[] | "\(.organization.login)/\(.slug)" | ascii_downcase' | jq -R . | jq -s .)
 
-# Every review-request thread, read or unread.
+# Every review-request and assignment thread, read or unread.
 threads=$(gh api --paginate 'notifications?all=true&per_page=50' --jq '
-  .[] | select(.reason == "review_requested" and .subject.type == "PullRequest")
+  .[] | select((.reason == "review_requested" or .reason == "assign") and .subject.type == "PullRequest")
       | {id, repo: .repository.full_name, number: (.subject.url | split("/") | last | tonumber),
          title: .subject.title}' | jq -s .)
 
 prs=$(jq '[.[] | {repo, number}] | unique' <<<"$threads")
-[[ $json == 1 ]] || echo "Checking $(jq length <<<"$prs") pull request(s) $me was asked to review…" >&2
+[[ $json == 1 ]] || echo "Checking $(jq length <<<"$prs") pull request(s) $me was asked to review or assigned to…" >&2
 
 # Pass 1: state only, so pass 2 looks closer at open pull requests alone.
 states=$(fetch 'state' <<<"$prs")
