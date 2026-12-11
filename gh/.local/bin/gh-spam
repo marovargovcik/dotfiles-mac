@@ -2,12 +2,14 @@
 # Unsubscribe from pull requests you were asked to review or assigned to but
 # are no longer involved in.
 #
-# Finds notification threads whose reason is "review_requested" or "assign"
-# (GitHub keeps one reason per thread, so a review request followed by an
-# auto-assignment is filed under "assign") and keeps the open pull requests where neither you nor any team you belong to is still a
-# requested reviewer, and you are not the author, an assignee or a participant
-# (commented or reviewed). Prints them; with --apply, sets each thread's
-# subscription to ignored, which is what "Unsubscribe" on the pull request does.
+# Finds notification threads from the last --since days whose reason is
+# "review_requested" or "assign" (GitHub keeps one reason per thread, so a
+# review request can be filed under "assign" once you are also assigned) and
+# keeps the open pull requests you are still subscribed to where neither you
+# nor any team you belong to is still a requested reviewer, and you are not the
+# author, an assignee or a participant (commented or reviewed). Prints them;
+# with --apply, sets each thread's subscription to ignored, which is what
+# "Unsubscribe" on the pull request does, and marks it read.
 #
 # Needs: gh (logged in, scopes repo + read:org), jq.
 
@@ -15,20 +17,26 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: gh-spam [--apply] [--mark-read] [--include-closed] [--json]
+Usage: gh-spam [--apply] [--since <days>] [--include-closed] [--json]
 
-  --apply           unsubscribe from the listed pull requests (default: dry run)
-  --mark-read       with --apply, also mark their notifications as read
+  --apply           unsubscribe from the listed pull requests and mark their
+                    notifications read (default: dry run)
+  --since <days>    only notifications updated in the last <days> days (default: 30)
   --include-closed  also consider closed and merged pull requests
   --json            print the list as JSON instead of a table
 EOF
 }
 
-apply=0 mark_read=0 include_closed=0 json=0
-for arg in "$@"; do
-    case $arg in
+apply=0 since_days=30 include_closed=0 json=0
+while (($#)); do
+    case $1 in
     --apply) apply=1 ;;
-    --mark-read) mark_read=1 ;;
+    --since)
+        [[ ${2-} =~ ^[0-9]+$ ]] || {
+            usage >&2; exit 2
+        }
+        since_days=$2; shift
+        ;;
     --include-closed) include_closed=1 ;;
     --json) json=1 ;;
     -h | --help)
@@ -38,19 +46,19 @@ for arg in "$@"; do
         usage >&2; exit 2
         ;;
     esac
+    shift
 done
 
-BATCH=50   # pull requests per GraphQL request
-PARALLEL=6 # GraphQL requests in flight at once
+PARALLEL=8 # API requests in flight at once
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# fetch FIELDS < [{repo, number}] → {"owner/repo#n": pullRequest | null}
+# fetch FIELDS BATCH < [{repo, number}] → {"owner/repo#n": pullRequest | null}
 # Asks for FIELDS of every pull request, BATCH per request, PARALLEL at a time.
 # A pull request that can't be read (no access, deleted) comes back null.
 fetch() {
-    local fields=$1 dir n=0
+    local fields=$1 batch=$2 dir n=0
     dir=$(mktemp -d "$work/fetch.XXXX")
     while read -r chunk; do
         jq -r --arg f "$fields" '
@@ -61,7 +69,7 @@ fetch() {
     ' <<<"$chunk" >"$dir/$n.graphql"
         jq -c 'map("\(.repo)#\(.number)")' <<<"$chunk" >"$dir/$n.keys"
         n=$((n + 1))
-    done < <(jq -c --argjson b "$BATCH" '. as $all | range(0; length; $b) | $all[.:.+$b]')
+    done < <(jq -c --argjson b "$batch" '. as $all | range(0; length; $b) | $all[.:.+$b]')
 
     ((n > 0)) || {
         echo '{}'; return
@@ -80,34 +88,57 @@ fetch() {
     done | jq -s 'add // {}'
 }
 
-me=$(gh api user --jq .login)
+# You, your teams and the first page of notifications at once; the first
+# page's Link header says how many more pages to fetch, all at once too.
+since=$(jq -nr --argjson d "$since_days" 'now - $d * 86400 | todate')
+notifications="notifications?all=true&per_page=50&since=$since"
+gh api user --jq .login >"$work/me" &
+user=$!
 # "org/slug" for every team you are in, lowercased.
-my_teams=$(gh api --paginate user/teams --jq '.[] | "\(.organization.login)/\(.slug)" | ascii_downcase' | jq -R . | jq -s .)
+gh api --paginate user/teams --jq '.[] | "\(.organization.login)/\(.slug)" | ascii_downcase' >"$work/teams" &
+teams=$!
+mkdir "$work/pages"
+gh api -i "$notifications&page=1" >"$work/page1" &
+page1=$!
+wait "$user" && wait "$teams" && wait "$page1"
+
+me=$(<"$work/me")
+my_teams=$(jq -R . "$work/teams" | jq -s .)
+# Headers, a blank line, then the body.
+sed '1,/^\r*$/d' "$work/page1" >"$work/pages/1.json"
+last=$(sed -n '/^\r*$/q; s/^[Ll]ink:.*[?&]page=\([0-9]*\)[^>]*>; rel="last".*/\1/p' "$work/page1")
+if ((${last:-1} > 1)); then
+    seq 2 "$last" | xargs -P "$PARALLEL" -I{} \
+        sh -c 'gh api "$1&page=$2" >"$3/$2.json"' _ "$notifications" {} "$work/pages"
+fi
 
 # Every review-request and assignment thread, read or unread.
-threads=$(gh api --paginate 'notifications?all=true&per_page=50' --jq '
-  .[] | select((.reason == "review_requested" or .reason == "assign") and .subject.type == "PullRequest")
-      | {id, repo: .repository.full_name, number: (.subject.url | split("/") | last | tonumber),
-         title: .subject.title}' | jq -s .)
+threads=$(jq -s '
+  add | unique_by(.id) | map(
+    select((.reason == "review_requested" or .reason == "assign") and .subject.type == "PullRequest")
+    | {id, repo: .repository.full_name, number: (.subject.url | split("/") | last | tonumber),
+       title: .subject.title})' "$work"/pages/*.json)
 
 prs=$(jq '[.[] | {repo, number}] | unique' <<<"$threads")
 [[ $json == 1 ]] || echo "Checking $(jq length <<<"$prs") pull request(s) $me was asked to review or assigned to…" >&2
 
 # Pass 1: state only, so pass 2 looks closer at open pull requests alone.
-states=$(fetch 'state' <<<"$prs")
+states=$(fetch 'state' 100 <<<"$prs")
 candidates=$(jq --argjson s "$states" --argjson closed "$include_closed" '
   map(select($s["\(.repo)#\(.number)"].state as $st | $st == "OPEN" or ($closed == 1 and $st != null)))
 ' <<<"$prs")
 [[ $json == 1 ]] || echo "$(jq length <<<"$candidates") of them to look at closer…" >&2
 
-# Pass 2: everything that says whether you are still involved.
+# Pass 2: everything that says whether you are still involved, and whether you
+# are still subscribed at all. viewerSubscription is slow to resolve, so it is
+# asked here, for the few open pull requests, rather than in pass 1.
 details=$(fetch '
-  url author { login }
+  url viewerSubscription author { login }
   assignees(first: 50) { nodes { login } }
   participants(first: 100) { nodes { login } }
   reviewRequests(first: 100) { nodes { requestedReviewer {
     __typename ... on User { login } ... on Team { slug organization { login } } } } }
-' <<<"$candidates")
+' 50 <<<"$candidates")
 
 stale=$(jq --argjson d "$details" --arg me "$me" --argjson teams "$my_teams" '
   def still_involved:
@@ -120,7 +151,7 @@ stale=$(jq --argjson d "$details" --arg me "$me" --argjson teams "$my_teams" '
                and ("\(.organization.login)/\(.slug)" | ascii_downcase) as $t
                | $teams | index($t) != null);
   map($d["\(.repo)#\(.number)"] as $pr
-      | select($pr != null and ($pr | still_involved | not))
+      | select($pr != null and $pr.viewerSubscription == "SUBSCRIBED" and ($pr | still_involved | not))
       | . + {url: $pr.url})
 ' <<<"$threads")
 
@@ -140,6 +171,6 @@ if [[ $apply == 0 ]]; then
 fi
 
 jq -r '.[].id' <<<"$stale" | xargs -P "$PARALLEL" -I{} \
-    sh -c 'gh api -X PUT "notifications/threads/$1/subscription" -F ignored=true >/dev/null
-         [ "$2" = 0 ] || gh api -X PATCH "notifications/threads/$1" >/dev/null' _ {} "$mark_read"
+    sh -c 'gh api -X PUT "notifications/threads/$1/subscription" -F ignored=true >/dev/null &&
+         gh api -X PATCH "notifications/threads/$1" >/dev/null' _ {}
 [[ $json == 1 ]] || echo "Unsubscribed from $count pull request(s)." >&2
