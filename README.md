@@ -45,7 +45,7 @@ directory, here `~/Projects`. It is read only when stow runs from the repo.
 | `zsh` | `.zprofile` is the environment (PATH, nvm, coursier's JDK, `EDITOR`); `.zshrc` is interactive only; `.p10k.zsh` |
 | `git` | delta pager, diff3 conflicts, LFS filter, `gh` as GitHub credential helper; global ignore |
 | `ssh` | `~/.ssh/config` only — never a key. Includes `~/.famlydev/ssh_config`, written by the Famly dev tooling |
-| `gh` | `config.yml` only; `hosts.yml` holds the token and stays out |
+| `gh` | `config.yml`; `hosts.yml` holds the token and stays out. `gh-spam`: lists open pull requests you were asked to review but no longer are; `--apply` unsubscribes from them |
 | `aerospace` | i3-style tiling; starts `borders` |
 | `claude` | `~/.claude/CLAUDE.md` only, Claude Code's global instructions (tt tasks) |
 | `tmux` | prefix ctrl+space, vi copy mode; no alt bindings, AeroSpace owns alt. prefix+e picks text from the pane (extrakto). `tt`: a session per repo with Claude Code in `orch`, a window per task in its own worktree, archived and restored with it; `tt ui` puts its pickers (find, archive, restore, session order) in one view, a tab each, prefix+f/X/T/S opening it on theirs. An agent out of sight that is blocked, asks a question or is done sends a desktop notification; a click goes to its pane |

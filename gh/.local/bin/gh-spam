@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# Unsubscribe from pull requests you were asked to review but no longer are.
+#
+# Finds notification threads whose reason is "review_requested" and keeps the
+# open pull requests where neither you nor any team you belong to is still a
+# requested reviewer, and you are not the author, an assignee or a participant
+# (commented or reviewed). Prints them; with --apply, sets each thread's
+# subscription to ignored, which is what "Unsubscribe" on the pull request does.
+#
+# Needs: gh (logged in, scopes repo + read:org), jq.
+
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+Usage: gh spam [--apply] [--mark-read] [--include-closed] [--json]
+
+  --apply           unsubscribe from the listed pull requests (default: dry run)
+  --mark-read       with --apply, also mark their notifications as read
+  --include-closed  also consider closed and merged pull requests
+  --json            print the list as JSON instead of a table
+EOF
+}
+
+apply=0 mark_read=0 include_closed=0 json=0
+for arg in "$@"; do
+    case $arg in
+    --apply) apply=1 ;;
+    --mark-read) mark_read=1 ;;
+    --include-closed) include_closed=1 ;;
+    --json) json=1 ;;
+    -h | --help)
+        usage; exit 0
+        ;;
+    *)
+        usage >&2; exit 2
+        ;;
+    esac
+done
+
+BATCH=50   # pull requests per GraphQL request
+PARALLEL=6 # GraphQL requests in flight at once
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# fetch FIELDS < [{repo, number}] → {"owner/repo#n": pullRequest | null}
+# Asks for FIELDS of every pull request, BATCH per request, PARALLEL at a time.
+# A pull request that can't be read (no access, deleted) comes back null.
+fetch() {
+    local fields=$1 dir n=0
+    dir=$(mktemp -d "$work/fetch.XXXX")
+    while read -r chunk; do
+        jq -r --arg f "$fields" '
+      "query{" + (to_entries | map(
+        "p\(.key): repository(owner: \(.value.repo | split("/")[0] | tojson),"
+        + " name: \(.value.repo | split("/")[1] | tojson))"
+        + " { pullRequest(number: \(.value.number)) { \($f) } }") | join(" ")) + "}"
+    ' <<<"$chunk" >"$dir/$n.graphql"
+        jq -c 'map("\(.repo)#\(.number)")' <<<"$chunk" >"$dir/$n.keys"
+        n=$((n + 1))
+    done < <(jq -c --argjson b "$BATCH" '. as $all | range(0; length; $b) | $all[.:.+$b]')
+
+    ((n > 0)) || {
+        echo '{}'; return
+    }
+
+    # gh exits non-zero when any pull request in a batch is unreadable, but still
+    # prints the data it got, so the exit status is ignored here.
+    printf '%s\n' "$dir"/*.graphql | xargs -P "$PARALLEL" -I{} \
+        sh -c 'gh api graphql -F query=@"$1" >"${1%.graphql}.json" 2>/dev/null || true' _ {}
+
+    for ((i = 0; i < n; i++)); do
+        jq -n --slurpfile keys "$dir/$i.keys" --slurpfile res "$dir/$i.json" '
+      ($res[0].data // {}) as $d
+      | $keys[0] | to_entries | map({key: .value, value: $d["p\(.key)"].pullRequest})
+      | from_entries'
+    done | jq -s 'add // {}'
+}
+
+me=$(gh api user --jq .login)
+# "org/slug" for every team you are in, lowercased.
+my_teams=$(gh api --paginate user/teams --jq '.[] | "\(.organization.login)/\(.slug)" | ascii_downcase' | jq -R . | jq -s .)
+
+# Every review-request thread, read or unread.
+threads=$(gh api --paginate 'notifications?all=true&per_page=50' --jq '
+  .[] | select(.reason == "review_requested" and .subject.type == "PullRequest")
+      | {id, repo: .repository.full_name, number: (.subject.url | split("/") | last | tonumber),
+         title: .subject.title}' | jq -s .)
+
+prs=$(jq '[.[] | {repo, number}] | unique' <<<"$threads")
+[[ $json == 1 ]] || echo "Checking $(jq length <<<"$prs") pull request(s) $me was asked to review…" >&2
+
+# Pass 1: state only, so pass 2 looks closer at open pull requests alone.
+states=$(fetch 'state' <<<"$prs")
+candidates=$(jq --argjson s "$states" --argjson closed "$include_closed" '
+  map(select($s["\(.repo)#\(.number)"].state as $st | $st == "OPEN" or ($closed == 1 and $st != null)))
+' <<<"$prs")
+[[ $json == 1 ]] || echo "$(jq length <<<"$candidates") of them to look at closer…" >&2
+
+# Pass 2: everything that says whether you are still involved.
+details=$(fetch '
+  url author { login }
+  assignees(first: 50) { nodes { login } }
+  participants(first: 100) { nodes { login } }
+  reviewRequests(first: 100) { nodes { requestedReviewer {
+    __typename ... on User { login } ... on Team { slug organization { login } } } } }
+' <<<"$candidates")
+
+stale=$(jq --argjson d "$details" --arg me "$me" --argjson teams "$my_teams" '
+  def still_involved:
+    [.reviewRequests.nodes[].requestedReviewer | select(. != null)] as $req
+    | .author.login == $me
+      or any(.assignees.nodes[]; .login == $me)
+      or any(.participants.nodes[]; .login == $me)
+      or any($req[]; .__typename == "User" and .login == $me)
+      or any($req[]; .__typename == "Team"
+               and ("\(.organization.login)/\(.slug)" | ascii_downcase) as $t
+               | $teams | index($t) != null);
+  map($d["\(.repo)#\(.number)"] as $pr
+      | select($pr != null and ($pr | still_involved | not))
+      | . + {url: $pr.url})
+' <<<"$threads")
+
+count=$(jq length <<<"$stale")
+
+if [[ $json == 1 ]]; then
+    jq . <<<"$stale"
+elif [[ $count == 0 ]]; then
+    echo "Nothing to unsubscribe from." >&2
+else
+    jq -r '.[] | "\(.repo)#\(.number)\t\(.title)\t\(.url)"' <<<"$stale" | column -t -s $'\t'
+fi
+
+if [[ $apply == 0 ]]; then
+    [[ $json == 1 || $count == 0 ]] || echo "Dry run: $count pull request(s). Run with --apply to unsubscribe." >&2
+    exit 0
+fi
+
+jq -r '.[].id' <<<"$stale" | xargs -P "$PARALLEL" -I{} \
+    sh -c 'gh api -X PUT "notifications/threads/$1/subscription" -F ignored=true >/dev/null
+         [ "$2" = 0 ] || gh api -X PATCH "notifications/threads/$1" >/dev/null' _ {} "$mark_read"
+[[ $json == 1 ]] || echo "Unsubscribed from $count pull request(s)." >&2

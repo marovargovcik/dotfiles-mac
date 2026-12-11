@@ -8,3 +8,6 @@ gh/**
 !gh/.config/
 !gh/.config/gh/
 !gh/.config/gh/config.yml
+!gh/.local/
+!gh/.local/bin/
+!gh/.local/bin/gh-spam
