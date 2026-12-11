@@ -13,7 +13,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: gh spam [--apply] [--mark-read] [--include-closed] [--json]
+Usage: gh-spam [--apply] [--mark-read] [--include-closed] [--json]
 
   --apply           unsubscribe from the listed pull requests (default: dry run)
   --mark-read       with --apply, also mark their notifications as read
