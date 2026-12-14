@@ -15,5 +15,5 @@ indent_size = 2
 indent_size = 2
 
 # `git config` writes tabs.
-[.gitconfig]
+[git/.config/git/config]
 indent_style = tab

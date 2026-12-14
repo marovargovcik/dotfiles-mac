@@ -1,3 +1,4 @@
+# ~/.gitconfig stays an untracked file: `git config --global` writes there, not here
 [core]
 	pager = delta
 

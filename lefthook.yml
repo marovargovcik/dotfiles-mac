@@ -107,6 +107,6 @@ pre-commit:
       fail_text: "Fix the config by hand"
 
     - name: gitconfig
-      glob: "git/.gitconfig"
+      glob: "git/.config/git/config"
       run: git config -f {staged_files} -l >/dev/null
       fail_text: "Fix the config by hand"

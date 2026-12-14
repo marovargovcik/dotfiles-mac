@@ -3,7 +3,7 @@
 Work machine. zsh with powerlevel10k, AeroSpace for tiling, Alacritty as the
 terminal, Neovim as the editor. Every top-level directory is a
 [GNU stow](https://www.gnu.org/software/stow/) package that mirrors `$HOME`;
-files go where each tool looks by default (`~/.zshrc`, `~/.gitconfig`,
+files go where each tool looks by default (`~/.zshrc`, `~/.config/git`,
 `~/.config/nvim`, …), nothing relocates them.
 
 ## 1. Node, then Homebrew packages
