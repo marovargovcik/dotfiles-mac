@@ -47,10 +47,13 @@ open_task() {
 }
 
 # proj <dir>: the repo's session, with a window, resuming its conversation, for every worktree without one (after a
-# reboot or a closed window); then goes there.
+# reboot or a closed window); then goes there. Refuses a linked worktree: an agent in a task running a bare tt proj
+# would open a window for every worktree of the repo.
 proj() {
     local dir=$1 root s path
     root=$(repo_root "$dir") || die "$dir is not in a git repo"
+    [ "$(git -C "$dir" rev-parse --show-toplevel)" = "$root" ] ||
+        die "$dir is a worktree of $root; tt proj takes the repo's main checkout"
     s=$(project "$root")
     while read -r path; do
         [ -d "$path" ] || continue

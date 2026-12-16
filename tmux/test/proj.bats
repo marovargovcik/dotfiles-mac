@@ -46,6 +46,27 @@ two:$tmp/wt/two"
     assert_output "tt: $tmp is not in a git repo"
 }
 
+@test "a linked worktree is refused, bare or by path, and no window opens" {
+    git worktree add -q -b one "$tmp/wt/one"
+    git worktree add -q -b two "$tmp/wt/two"
+    cd "$tmp/wt/one"
+    run "$tt" proj </dev/null
+    assert_failure
+    assert_output "tt: $tmp/wt/one is a worktree of $tmp/app; tt proj takes the repo's main checkout"
+    cd "$tmp/app"
+    run "$tt" proj "$tmp/wt/one" </dev/null
+    assert_failure
+    assert_output "tt: $tmp/wt/one is a worktree of $tmp/app; tt proj takes the repo's main checkout"
+    run tmux list-windows -a -F '#{@task_path}'
+    refute_output --partial "$tmp/wt"
+}
+
+@test "a folder inside the main checkout works" {
+    mkdir "$tmp/app/sub"
+    "$tt" proj "$tmp/app/sub" </dev/null || true
+    assert_equal "$(tmux list-windows -t app -F '#{window_name}')" orch
+}
+
 @test "a server tt proj starts runs from home: run from a directory deleted later, new panes still start" {
     stop_tmux
     mkdir "$tmp/gone"

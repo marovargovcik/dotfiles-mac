@@ -12,7 +12,8 @@
 #                                      ctrl-x, ctrl-s as in pick. order: l grabs a session, j/k move it, l or esc
 #                                      drop it
 #   tt proj [dir]                      the repo's session: claude in window "orch" (the main checkout) and in
-#                                      a window per worktree; creates what's missing, then switches to it
+#                                      a window per worktree; creates what's missing, then switches to it.
+#                                      dir (default $PWD) must be in the main checkout, not in a worktree
 #   tt new [-p prompt] [branch] [base] worktree + window for the repo in $PWD, starts claude on prompt
 #   tt archive [window...]             picks tasks with fzf, removes their worktrees (branches stay), logs them;
 #                                      previews the highlighted task's pane
@@ -133,7 +134,7 @@ _ui-archive) ui_archive "${@:2}" ;;
 _ui-restore) ui_restore "$2" ;;
 _ui-key) ui_key "${@:2}" ;;
 *)
-    sed -n '5,41s/^# \{0,1\}//p' "$0" >&2
+    sed -n '5,42s/^# \{0,1\}//p' "$0" >&2
     exit 2
     ;;
 esac
