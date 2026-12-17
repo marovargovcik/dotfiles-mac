@@ -113,6 +113,17 @@ teardown() {
     assert_equal "$(cut -f3 "$XDG_STATE_HOME/tt/archive.tsv" | sort | tr '\n' ' ')" "nux-12-login other "
 }
 
+@test "tasks given by index all go, though renumber-windows shifts the indexes as each window closes" {
+    "$tt" new other </dev/null
+    other=$TT_WORKTREES/app/other
+    tmux set -g renumber-windows on
+    run "$tt" archive "$(tmux display -p -t "$window" '#S:#I')" "$(tmux display -p -t "$(window_of "$other")" '#S:#I')"
+    assert_success
+    assert [ ! -e "$path" ]
+    assert [ ! -e "$other" ]
+    assert_equal "$(cut -f3 "$XDG_STATE_HOME/tt/archive.tsv" | sort | tr '\n' ' ')" "nux-12-login other "
+}
+
 @test "one task that stays fails the archive, and leaves the others' lines in the log" {
     "$tt" new other </dev/null
     "$tt" new third </dev/null

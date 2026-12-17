@@ -237,13 +237,17 @@ pick_tasks() {
 # archive_cmd [window...]: archives the windows given, or those picked, side by side; fails if any stays. Each one's
 # lines show whole when done, under a line counting the seconds and naming the branches still going.
 archive_cmd() {
-    local picked w out line i=0 rc=0 start=$SECONDS cols pids=() names=() left=()
+    local picked w out line i=0 rc=0 start=$SECONDS cols pids=() names=() left=() ids=()
     if [ $# -eq 0 ]; then
         [ -n "$(mux_tasks)" ] || die "no tasks"
         mapfile -t picked < <(pick_tasks)
         set -- "${picked[@]}"
     fi
     [ $# -gt 0 ] || return 0
+    # Window ids, not indexes: renumber-windows shifts a session's indexes as each window closes, so app:9 would be
+    # gone, or another task, by the time its archive looks it up.
+    for w; do ids+=("$(tmux display -p -t "$w" '#{window_id}' 2>/dev/null || echo "$w")"); done
+    set -- "${ids[@]}"
     # From /: one archive's stop_procs would stop another still in the worktree tt was started in.
     cd / || return
     out=$(mktemp -d)
